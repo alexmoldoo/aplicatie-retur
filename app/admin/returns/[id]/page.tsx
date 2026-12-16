@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { RETURN_STATUS_LABEL, RETURN_STATUS_LIST, TERMINAL_STATUSES, normalizeStatus, type ReturnStatus } from '@/lib/return-status'
 import { useReturnsList, applyReturnToCache, removeReturnFromCache } from '@/components/admin/useReturnsList'
@@ -57,7 +57,16 @@ export default function ReturnDetailsPage() {
 
   // Navigare între retururi: ID-urile vin din lista deja încărcată în memorie (fără alt fetch)
   const { returns: navReturns } = useReturnsList()
-  const navIds = navReturns.map(r => r.idRetur)
+  // Dintr-un retur activ, săgețile trec doar prin cele active, ca lista. Reținem asta
+  // la deschidere: dacă îl finalizezi aici, ▶ te duce tot la următorul activ.
+  const navScope = useRef<{ id: string; activeOnly: boolean } | null>(null)
+  const navCurrent = navReturns.find(r => r.idRetur === String(params.id))
+  if (navCurrent && navScope.current?.id !== navCurrent.idRetur) {
+    navScope.current = { id: navCurrent.idRetur, activeOnly: !TERMINAL_STATUSES.has(normalizeStatus(navCurrent.status)) }
+  }
+  const navIds = navReturns
+    .filter(r => !navScope.current?.activeOnly || r.idRetur === String(params.id) || !TERMINAL_STATUSES.has(normalizeStatus(r.status)))
+    .map(r => r.idRetur)
 
   // Storno factură SmartBill
   const [stornoOpen, setStornoOpen] = useState(false)

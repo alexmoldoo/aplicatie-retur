@@ -6,7 +6,9 @@ import { useReturnsList } from '@/components/admin/useReturnsList'
 import PageHeader from '@/components/admin/PageHeader'
 import { InboxIcon } from '@/components/admin/Icon'
 import s from '@/components/AdminDashboard.module.css'
-import { RETURN_STATUS_LABEL, RETURN_STATUS_LIST, normalizeStatus, type ReturnStatus } from '@/lib/return-status'
+import { RETURN_STATUS_LABEL, RETURN_STATUS_LIST, TERMINAL_STATUSES, normalizeStatus, type ReturnStatus } from '@/lib/return-status'
+
+type StatusFilter = 'ACTIVE' | 'ALL' | ReturnStatus
 
 function badgeClassFor(status: ReturnStatus): string {
   switch (status) {
@@ -26,7 +28,7 @@ export default function ReturnsPage() {
   const router = useRouter()
   const { returns: allReturns, loading, error: loadError, refresh } = useReturnsList()
   const [error, setError] = useState<string | null>(null)
-  const [selectedStatus, setSelectedStatus] = useState('')
+  const [selectedStatus, setSelectedStatus] = useState<StatusFilter>('ACTIVE')
   const [searchQuery, setSearchQuery] = useState('')
   const [onlyToStorno, setOnlyToStorno] = useState(false)
   const [syncing, setSyncing] = useState(false)
@@ -34,8 +36,15 @@ export default function ReturnsPage() {
 
   // Filtrele se aplică pe lista din memorie — fără drum la server la fiecare apăsare.
   const q = searchQuery.toLowerCase().trim()
+  // „Active" ascunde finalizatele și anulatele, dar nu și la căutare sau la „Doar de
+  // stornat": acolo un retur închis trebuie să poată fi găsit.
+  const hideClosed = selectedStatus === 'ACTIVE' && !q && !onlyToStorno
   const returns = allReturns.filter((ret: any) => {
-    if (selectedStatus && normalizeStatus(ret.status) !== selectedStatus) return false
+    const st = normalizeStatus(ret.status)
+    if (hideClosed && TERMINAL_STATUSES.has(st)) return false
+    if (selectedStatus !== 'ACTIVE' && selectedStatus !== 'ALL' && st !== selectedStatus) return false
+    // „De stornat" = colet primit (sau mai departe), fără storno emis
+    if (onlyToStorno && (!['PRIMIT', 'IN_PLATA', 'FINALIZAT'].includes(st) || ret.refundData?.factura?.storno)) return false
     if (q && !(
       ret.idRetur.toLowerCase().includes(q) ||
       ret.numarComanda.toLowerCase().includes(q) ||
@@ -43,6 +52,15 @@ export default function ReturnsPage() {
     )) return false
     return true
   })
+
+  const countByStatus = allReturns.reduce<Partial<Record<ReturnStatus, number>>>((acc, ret) => {
+    const st = normalizeStatus(ret.status)
+    acc[st] = (acc[st] || 0) + 1
+    return acc
+  }, {})
+  const activeCount = RETURN_STATUS_LIST
+    .filter(k => !TERMINAL_STATUSES.has(k))
+    .reduce((n, k) => n + (countByStatus[k] || 0), 0)
 
   const loadReturns = async () => {
     setError(null)
@@ -95,12 +113,13 @@ export default function ReturnsPage() {
         />
         <select
           value={selectedStatus}
-          onChange={(e) => setSelectedStatus(e.target.value)}
+          onChange={(e) => setSelectedStatus(e.target.value as StatusFilter)}
           className={s.select}
         >
-          <option value="">Toate statusurile</option>
+          <option value="ACTIVE">Active ({activeCount})</option>
+          <option value="ALL">Toate ({allReturns.length})</option>
           {RETURN_STATUS_LIST.map(k => (
-            <option key={k} value={k}>{RETURN_STATUS_LABEL[k]}</option>
+            <option key={k} value={k}>{RETURN_STATUS_LABEL[k]} ({countByStatus[k] || 0})</option>
           ))}
         </select>
         <label style={{ display: 'flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap', fontSize: '14px', cursor: 'pointer' }}>
@@ -130,9 +149,11 @@ export default function ReturnsPage() {
           <div className={s.emptyIcon}><InboxIcon size={32} /></div>
           <h3 className={s.emptyTitle}>Niciun retur găsit</h3>
           <p className={s.emptyText}>
-            {searchQuery || selectedStatus
-              ? 'Nu s-au găsit retururi care să corespundă criteriilor.'
-              : 'Nu există retururi încă.'}
+            {allReturns.length === 0
+              ? 'Nu există retururi încă.'
+              : hideClosed
+                ? 'Niciun retur activ.'
+                : 'Nu s-au găsit retururi care să corespundă criteriilor.'}
           </p>
         </div>
       ) : (
@@ -151,12 +172,7 @@ export default function ReturnsPage() {
               </tr>
             </thead>
             <tbody>
-              {returns.filter((ret: any) => {
-                if (!onlyToStorno) return true
-                // „De stornat" = colet primit (sau mai departe), fără storno emis
-                const st = normalizeStatus(ret.status)
-                return ['PRIMIT', 'IN_PLATA', 'FINALIZAT'].includes(st) && !ret.refundData?.factura?.storno
-              }).map((ret: any) => (
+              {returns.map((ret: any) => (
                 <tr
                   key={ret.idRetur}
                   onClick={() => router.push(`/admin/returns/${ret.idRetur}`)}
